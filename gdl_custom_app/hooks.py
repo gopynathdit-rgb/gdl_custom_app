@@ -318,7 +318,10 @@ doc_events = {
 			"gdl_custom_app.btc.receipts.reverse_usd_ledger",
 		],
 	},
-	"Sales Invoice": {"validate": [_btc, "gdl_custom_app.btc.receipts.validate_sales_invoice"]},
+	"Sales Invoice": {
+		"before_validate": "gdl_custom_app.utils.electricity.before_validate",
+		"validate": [_btc, "gdl_custom_app.btc.receipts.validate_sales_invoice"],
+	},
 	"Delivery Note": {
 		"validate": ["gdl_custom_app.btc.receipts.validate_delivery_note", _btc, "gdl_custom_app.btc.balance.set_row_balances"],
 		"before_submit": "gdl_custom_app.btc.receipts.validate_delivery_availability",
