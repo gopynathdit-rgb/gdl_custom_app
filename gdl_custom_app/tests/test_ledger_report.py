@@ -22,6 +22,7 @@ from gdl_custom_app.gdl_custom_app.report.ledger_report.ledger_report import (
 	RATE_MISSING,
 	RateBook,
 	as_line,
+	implied_rate,
 	execute,
 	second_amount,
 	total_line,
@@ -245,3 +246,44 @@ class TestItRuns(IntegrationTestCase):
 		if not data:
 			self.skipTest("no ledger entries on this site")
 		self.assertEqual(data[-1]["remarks"], "Total")
+
+
+class TestARateThatContradictsItsOwnAmounts(Rates):
+	"""GDL's ledger, 11 Dec 2026, restored from production.
+
+	ACC-PAY-2026-00008 posts 65,000 USD against 6,500,000 BTN, and the
+	creditor leg of it stores transaction_exchange_rate = 1. Three entries
+	on that ledger do the same. The amounts are right; ERPNext simply does
+	not fill the rate on every leg of a voucher.
+
+	A report that printed 6,500,000 and 65,000 beside a rate of 1.0000 would
+	be publishing a contradiction, so the rate is taken from the amounts.
+	"""
+
+	def test_the_rate_comes_from_the_amounts_not_the_stored_field(self):
+		row = an_entry(debit=6_500_000, transaction_currency=USD,
+		               debit_in_transaction_currency=65_000,
+		               transaction_exchange_rate=1)
+		out = second_amount(row, 6_500_000, USD, RateBook(USD, BTN))
+
+		self.assertEqual(flt(out["amount_2"]), 65_000)
+		self.assertEqual(flt(out["exchange_rate"]), 100)
+
+	def test_a_credit_leg_still_shows_a_positive_rate(self):
+		row = an_entry(credit=6_500_000, transaction_currency=USD,
+		               credit_in_transaction_currency=65_000,
+		               transaction_exchange_rate=100)
+		out = second_amount(row, -6_500_000, USD, RateBook(USD, BTN))
+
+		self.assertEqual(flt(out["amount_2"]), -65_000)
+		self.assertEqual(flt(out["exchange_rate"]), 100, "a rate is never negative")
+
+	def test_the_stored_rate_is_used_when_there_is_nothing_to_divide(self):
+		"""A nil line still names the rate it was posted at."""
+		self.assertEqual(flt(implied_rate(0, 0, 97.85)), 97.85)
+
+	def test_the_derived_rate_explains_the_two_columns(self):
+		for btn, usd in ((9600, 100), (-9600, -100), (236.25, 2.36)):
+			with self.subTest(btn=btn):
+				rate = implied_rate(btn, usd, 0)
+				self.assertAlmostEqual(abs(btn) / rate, abs(usd), places=2)
