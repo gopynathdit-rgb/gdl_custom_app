@@ -128,10 +128,10 @@ def second_amount(row, amount, second, rates):
 	# Raised in that currency. The amount and the rate are both already on the
 	# entry; recomputing either would quietly disagree with the document.
 	if row.transaction_currency == second:
+		in_txn = flt(row.debit_in_transaction_currency) - flt(row.credit_in_transaction_currency)
 		return {
-			"amount_2": flt(row.debit_in_transaction_currency)
-			- flt(row.credit_in_transaction_currency),
-			"exchange_rate": flt(row.transaction_exchange_rate),
+			"amount_2": in_txn,
+			"exchange_rate": implied_rate(amount, in_txn, row.transaction_exchange_rate),
 			"rate_date": row.posting_date,
 			"rate_source": RATE_FROM_DOCUMENT,
 		}
@@ -142,7 +142,7 @@ def second_amount(row, amount, second, rates):
 		in_account = flt(row.debit_in_account_currency) - flt(row.credit_in_account_currency)
 		return {
 			"amount_2": in_account,
-			"exchange_rate": flt(amount / in_account) if in_account else 0.0,
+			"exchange_rate": implied_rate(amount, in_account, 0),
 			"rate_date": row.posting_date,
 			"rate_source": RATE_FROM_DOCUMENT,
 		}
@@ -163,6 +163,22 @@ def second_amount(row, amount, second, rates):
 		"rate_date": rate_date,
 		"rate_source": RATE_FROM_MASTER,
 	}
+
+
+def implied_rate(amount, amount_2, stored):
+	"""The rate that actually explains the two amounts printed on the line.
+
+	ERPNext does not reliably fill transaction_exchange_rate on every leg of
+	a voucher. On GDL's own ledger three entries carry 65,000 USD against
+	6,500,000 BTN with a stored rate of 1 - the amounts are right and the
+	rate is not. Since the two figures sit side by side in the report, the
+	rate between them is the only one that can be read as true, so it is
+	derived rather than trusted. The stored rate is used only when there is
+	nothing to divide.
+	"""
+	if amount_2:
+		return flt(abs(amount) / abs(amount_2))
+	return flt(stored)
 
 
 def total_line(data, company_currency, second):
