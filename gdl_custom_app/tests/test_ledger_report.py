@@ -15,7 +15,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, flt, getdate, nowdate
 
-from gdl_custom_app.btc.exchange import get_nearest_rate
+from gdl_custom_app.btc.exchange import get_rate_on_or_before
 from gdl_custom_app.gdl_custom_app.report.ledger_report.ledger_report import (
 	RATE_FROM_DOCUMENT,
 	RATE_FROM_MASTER,
@@ -73,32 +73,43 @@ class Rates(IntegrationTestCase):
 class TestTheNearestRate(Rates):
 	def test_a_rate_on_the_day_is_used(self):
 		a_rate("2026-06-30", 90)
-		rate, when = get_nearest_rate(USD, BTN, "2026-06-30")
+		rate, when = get_rate_on_or_before(USD, BTN, "2026-06-30")
 		self.assertEqual(flt(rate), 90)
 		self.assertEqual(getdate(when), getdate("2026-06-30"))
 
-	def test_a_later_rate_is_used_when_there_is_nothing_earlier(self):
-		"""GDL's own case. Every entry in the sample is June; every rate in
-		the master is October. Looking only backwards leaves it blank."""
-		a_rate("2026-10-01", 94.9)
-		rate, when = get_nearest_rate(USD, BTN, "2026-06-30")
-		self.assertEqual(flt(rate), 94.9)
-		self.assertEqual(getdate(when), getdate("2026-10-01"))
+	def test_a_later_rate_is_never_reached_back_for(self):
+		"""GDL, 11 Dec 2026: "use last rate on or before posting date".
 
-	def test_the_closer_of_the_two_wins(self):
+		A rate published after the posting was not knowable on the day, so
+		a June entry is left unvalued rather than dressed in an October
+		rate. The report marks the cell; it does not invent a figure."""
+		a_rate("2026-10-01", 94.9)
+		self.assertEqual(get_rate_on_or_before(USD, BTN, "2026-06-30"), (0.0, None))
+
+	def test_the_most_recent_earlier_rate_wins(self):
 		a_rate("2026-01-01", 80)
 		a_rate("2026-10-01", 94.9)
-		rate, _when = get_nearest_rate(USD, BTN, "2026-09-01")
+
+		rate, when = get_rate_on_or_before(USD, BTN, "2026-09-01")
+		self.assertEqual(flt(rate), 80, "the October rate is still in the future")
+		self.assertEqual(getdate(when), getdate("2026-01-01"))
+
+		rate, _when = get_rate_on_or_before(USD, BTN, "2026-10-02")
 		self.assertEqual(flt(rate), 94.9)
 
-		rate, _when = get_nearest_rate(USD, BTN, "2026-02-01")
+	def test_a_stale_rate_still_reports_its_own_date(self):
+		"""Nine months old and used anyway - which is correct, and which the
+		Rate Date column is there to disclose."""
+		a_rate("2026-01-01", 80)
+		rate, when = get_rate_on_or_before(USD, BTN, "2026-10-01")
 		self.assertEqual(flt(rate), 80)
+		self.assertEqual(getdate(when), getdate("2026-01-01"))
 
 	def test_an_empty_master_gives_nothing_rather_than_a_guess(self):
-		self.assertEqual(get_nearest_rate(USD, BTN, "2026-06-30"), (0.0, None))
+		self.assertEqual(get_rate_on_or_before(USD, BTN, "2026-06-30"), (0.0, None))
 
 	def test_the_same_currency_is_one_to_one(self):
-		rate, _when = get_nearest_rate(BTN, BTN, "2026-06-30")
+		rate, _when = get_rate_on_or_before(BTN, BTN, "2026-06-30")
 		self.assertEqual(flt(rate), 1)
 
 	def test_a_side_is_honoured(self):
@@ -106,8 +117,8 @@ class TestTheNearestRate(Rates):
 		a_rate("2026-10-01", 94.9, for_buying=1, for_selling=0)
 		a_rate("2026-10-01", 97.85, for_buying=0, for_selling=1)
 
-		buying, _d = get_nearest_rate(USD, BTN, "2026-10-01", "for_buying")
-		selling, _d = get_nearest_rate(USD, BTN, "2026-10-01", "for_selling")
+		buying, _d = get_rate_on_or_before(USD, BTN, "2026-10-01", "for_buying")
+		selling, _d = get_rate_on_or_before(USD, BTN, "2026-10-01", "for_selling")
 		self.assertEqual(flt(buying), 94.9)
 		self.assertEqual(flt(selling), 97.85)
 
@@ -138,8 +149,8 @@ class TestWhichRouteAnEntryTakes(Rates):
 		self.assertEqual(out["rate_source"], RATE_FROM_DOCUMENT)
 
 	def test_an_entry_raised_in_btn_is_valued_from_the_master(self):
-		a_rate("2026-10-01", 96)
-		row = an_entry(debit=9600, posting_date=getdate("2026-06-30"))
+		a_rate("2026-06-30", 96)
+		row = an_entry(debit=9600, posting_date=getdate("2026-10-01"))
 		out = second_amount(row, 9600, USD, self.rates())
 
 		self.assertEqual(flt(out["amount_2"]), 100)
@@ -147,12 +158,20 @@ class TestWhichRouteAnEntryTakes(Rates):
 		self.assertEqual(out["rate_source"], RATE_FROM_MASTER)
 
 	def test_the_date_the_rate_came_from_is_carried_back(self):
-		"""Four months off a June posting. The column is what stops that
-		being read as a same-day rate."""
+		"""Four months stale on an October posting. The column is what stops
+		that being read as a same-day rate."""
+		a_rate("2026-06-30", 96)
+		row = an_entry(debit=9600, posting_date=getdate("2026-10-31"))
+		out = second_amount(row, 9600, USD, self.rates())
+		self.assertEqual(getdate(out["rate_date"]), getdate("2026-06-30"))
+
+	def test_a_posting_older_than_every_rate_is_left_unvalued(self):
 		a_rate("2026-10-01", 96)
 		row = an_entry(debit=9600, posting_date=getdate("2026-06-30"))
 		out = second_amount(row, 9600, USD, self.rates())
-		self.assertEqual(getdate(out["rate_date"]), getdate("2026-10-01"))
+
+		self.assertIsNone(out["amount_2"], "an October rate was reached back for")
+		self.assertEqual(out["rate_source"], RATE_MISSING)
 
 	def test_no_rate_at_all_leaves_the_cell_empty_and_says_so(self):
 		row = an_entry(debit=9600)
@@ -162,8 +181,8 @@ class TestWhichRouteAnEntryTakes(Rates):
 		self.assertEqual(out["rate_source"], RATE_MISSING)
 
 	def test_a_credit_carries_through_negative(self):
-		a_rate("2026-10-01", 96)
-		row = an_entry(credit=9600, posting_date=getdate("2026-06-30"))
+		a_rate("2026-06-30", 96)
+		row = an_entry(credit=9600, posting_date=getdate("2026-10-01"))
 		out = second_amount(row, -9600, USD, self.rates())
 		self.assertEqual(flt(out["amount_2"]), -100)
 

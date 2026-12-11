@@ -54,53 +54,42 @@ def get_usd_rate(posting_date, side=None, company=None):
 	return flt(rows[0].exchange_rate)
 
 
-def get_nearest_rate(from_currency, to_currency, posting_date, side=None):
-	"""The Currency Exchange rate closest to posting_date, before OR after it.
+def get_rate_on_or_before(from_currency, to_currency, posting_date, side=None):
+	"""The latest Currency Exchange rate dated on or before posting_date.
 
-	get_usd_rate above looks only backwards and refuses to guess, which is
-	right when a figure is being posted: a rate that does not exist yet must
-	not be invented.
+	GDL, 11 Dec 2026, on seeing a 3 Nov posting valued at a 4 Nov rate:
+	"use last rate on or before posting date". Which is the ordinary
+	convention - a transaction is valued at a rate that was knowable on the
+	day it was posted, never at one published afterwards.
 
-	Reporting is the other case. GDL, 11 Dec 2026, on the two-currency ledger:
-	"If the transaction was done in BTN, u need to get the exchange rate of
-	that date and show there" - and the master holds three rates, all dated
-	later than the entries being read. Looking only backwards would leave the
-	whole report blank, so the nearest rate either side is used instead, and
-	the date it came from is returned with it for the report to show. A rate
-	from four months later is a defensible valuation; it is not a same-day
-	rate, and nobody reading the column should have to assume which.
+	get_usd_rate above walks backwards the same way but throws on a miss,
+	because a figure being posted must not rest on an invented rate. A
+	report has the opposite duty: it must still show the rows it cannot
+	value. So this returns (0, None) instead and leaves the caller to mark
+	the cell as unvalued rather than guess at it.
 
-	Returns (rate, date_of_rate). (0, None) when the master has nothing at
-	all - the caller decides what an empty cell means.
+	Returns (rate, date_of_rate).
 	"""
 	if from_currency == to_currency:
 		return 1.0, getdate(posting_date)
 
 	posting_date = getdate(posting_date)
-	base = [
+	filters = [
 		["from_currency", "=", from_currency],
 		["to_currency", "=", to_currency],
+		["date", "<=", posting_date],
 	]
 	if side in ("for_buying", "for_selling"):
-		base.append([side, "=", 1])
+		filters.append([side, "=", 1])
 
-	def one(extra, order):
-		rows = frappe.get_all(
-			"Currency Exchange", filters=base + [extra],
-			fields=["exchange_rate", "date"], order_by=order, limit=1)
-		return rows[0] if rows else None
+	rows = frappe.get_all(
+		"Currency Exchange",
+		filters=filters,
+		fields=["exchange_rate", "date"],
+		order_by="date desc, creation desc",
+		limit=1,
+	)
 
-	before = one(["date", "<=", posting_date], "date desc, creation desc")
-	after = one(["date", ">", posting_date], "date asc, creation asc")
-
-	if before and after:
-		# A tie cannot happen - one is <= and the other is strictly > - but
-		# the earlier rate wins a dead heat in distance, being the one that
-		# was knowable on the day.
-		nearer = before if (posting_date - before.date) <= (after.date - posting_date) else after
-	else:
-		nearer = before or after
-
-	if not nearer or not flt(nearer.exchange_rate):
+	if not rows or not flt(rows[0].exchange_rate):
 		return 0.0, None
-	return flt(nearer.exchange_rate), nearer.date
+	return flt(rows[0].exchange_rate), rows[0].date

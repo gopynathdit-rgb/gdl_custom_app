@@ -15,11 +15,14 @@ is read, not calculated, and the rate shown is the one the accountant actually
 posted at.
 
 Only an entry raised in BTN has to be valued, and that is the one place this
-report does arithmetic. The rate comes from Currency Exchange, nearest to the
-posting date on either side - see btc.exchange.get_nearest_rate for why
-either side, and note that the date the rate came from is shown in its own
-column. A valuation at a rate from four months later is defensible; passing
-it off as a same-day rate would not be.
+report does arithmetic. The rate comes from Currency Exchange: the last one dated on or before the
+posting date, which is the convention GDL asked for on 11 Dec 2026 after
+seeing a 3 Nov posting valued at a 4 Nov rate. A rate published after the
+fact was not knowable on the day. The date the rate actually came from is
+shown in its own column, because the last rate on or before a date can be
+weeks old, and a stale valuation should say so rather than look current.
+Where no rate precedes the posting at all the cell is left empty and marked,
+never filled from a later rate.
 
 The SAP columns with no ERPNext equivalent - Business Area, Tax code,
 Clearing Document, the cleared/open symbol - are left out rather than faked.
@@ -29,7 +32,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt, getdate
 
-from gdl_custom_app.btc.exchange import get_nearest_rate
+from gdl_custom_app.btc.exchange import get_rate_on_or_before
 
 # SAP posting keys, which GDL reads off this report out of habit: 40 is the
 # debit side of a G/L posting, 50 the credit side.
@@ -98,7 +101,7 @@ class RateBook:
 	def on(self, posting_date):
 		key = getdate(posting_date)
 		if key not in self._seen:
-			self._seen[key] = get_nearest_rate(self.second, self.company, key, self.side)
+			self._seen[key] = get_rate_on_or_before(self.second, self.company, key, self.side)
 		return self._seen[key]
 
 
