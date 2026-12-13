@@ -12,7 +12,9 @@ from frappe.tests import IntegrationTestCase
 from gdl_custom_app.utils.accounting_menu import (
 	AFTER,
 	CARD,
+	GROUP,
 	REPORT,
+	SIDEBAR,
 	WORKSPACE,
 	add_ledger_report_link,
 )
@@ -102,3 +104,115 @@ class TestTheAccountsReportsMenu(IntegrationTestCase):
 		row = next(r for r in frappe.get_doc("Workspace", WORKSPACE).links if r.link_to == REPORT)
 		self.assertEqual(row.link_type, "Report")
 		self.assertTrue(row.is_query_report)
+
+
+def reports_group():
+	"""The labels in the sidebar's Reports group, in order."""
+	sidebar = frappe.get_doc("Sidebar", SIDEBAR)
+	labels, inside = [], False
+	for item in sidebar.items:
+		if item.type == "Section Break":
+			if inside:
+				break
+			inside = item.label == GROUP
+		elif inside:
+			labels.append(item.link_to)
+	return labels
+
+
+class TestTheSidebarMenu(IntegrationTestCase):
+	"""The page and the sidebar are separate records in v16.
+
+	GDL circled the sidebar's Reports menu, not the card on the page. Adding
+	the workspace link alone puts the report on the page body while that
+	menu still shows no sign of it, which is exactly what happened on the
+	first deploy.
+	"""
+
+	def setUp(self):
+		"""Stand where the hook stands: inside a migrate.
+
+		A standard sidebar belongs to its app and v16 refuses to edit one
+		outside developer mode or a system operation. after_migrate runs with
+		in_migrate still set, so these tests set it too - testing the call
+		anywhere else would only prove the refusal.
+		"""
+		frappe.set_user("Administrator")
+		self.was_migrating = frappe.flags.in_migrate
+		frappe.flags.in_migrate = True
+		sidebar = frappe.get_doc("Sidebar", SIDEBAR)
+		for row in list(sidebar.items):
+			if row.link_to == REPORT:
+				sidebar.items.remove(row)
+		sidebar.save(ignore_permissions=True)
+
+	def tearDown(self):
+		frappe.flags.in_migrate = self.was_migrating
+		frappe.db.rollback()
+		frappe.clear_cache()
+
+	def test_it_lands_in_the_sidebar_reports_group(self):
+		add_ledger_report_link()
+		self.assertIn(REPORT, reports_group())
+
+	def test_it_sits_next_to_the_general_ledger_there_too(self):
+		add_ledger_report_link()
+		labels = reports_group()
+		self.assertEqual(labels[labels.index(AFTER) + 1], REPORT)
+
+	def test_it_is_indented_under_the_group(self):
+		"""Without `child` the row renders as a heading of its own rather
+		than an entry inside the Reports menu."""
+		add_ledger_report_link()
+		row = next(r for r in frappe.get_doc("Sidebar", SIDEBAR).items if r.link_to == REPORT)
+		self.assertTrue(row.child)
+		self.assertEqual(row.link_type, "Report")
+
+	def test_running_it_again_adds_nothing(self):
+		add_ledger_report_link()
+		add_ledger_report_link()
+		self.assertEqual(reports_group().count(REPORT), 1)
+
+	def test_the_other_reports_keep_their_order(self):
+		before = reports_group()
+		add_ledger_report_link()
+		self.assertEqual([x for x in reports_group() if x != REPORT], before)
+
+
+class TestItDoesNotTakeTheMigrateDownWithIt(IntegrationTestCase):
+	"""The page link must land even when the sidebar will not accept one.
+
+	A standard sidebar refuses edits outside a migrate. If that refusal came
+	back as an exception the whole after_migrate hook would fail, and a menu
+	entry is not worth a failed migrate.
+	"""
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.was_migrating = frappe.flags.in_migrate
+		frappe.flags.in_migrate = False
+		for doctype, table in (("Workspace", "links"), ("Sidebar", "items")):
+			name = WORKSPACE if doctype == "Workspace" else SIDEBAR
+			doc = frappe.get_doc(doctype, name)
+			rows = [r for r in doc.get(table) if r.link_to == REPORT]
+			if not rows:
+				continue
+			frappe.flags.in_migrate = True
+			for r in rows:
+				doc.get(table).remove(r)
+			doc.save(ignore_permissions=True)
+			frappe.flags.in_migrate = False
+
+	def tearDown(self):
+		frappe.flags.in_migrate = self.was_migrating
+		frappe.db.rollback()
+		frappe.clear_cache()
+
+	def test_the_page_link_still_lands(self):
+		add_ledger_report_link()
+		labels, _count = financial_statements()
+		self.assertIn(REPORT, labels, "the refusal upstairs cost us the page link")
+
+	def test_the_sidebar_is_left_alone_rather_than_forced(self):
+		add_ledger_report_link()
+		self.assertNotIn(REPORT, reports_group())
