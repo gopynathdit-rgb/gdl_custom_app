@@ -26,6 +26,10 @@ never filled from a later rate.
 
 The SAP columns with no ERPNext equivalent - Business Area, Tax code,
 Clearing Document, the cleared/open symbol - are left out rather than faked.
+Document Date and Assignment went the same way on 13 Dec 2026, after the real
+ledger showed what they held: ERPNext never fills transaction_date on a GL
+Entry, so Document Date was blank on all 405 rows, and against_voucher is set
+only where a line settles another document, which was 103 rows in 405.
 """
 
 import frappe
@@ -74,8 +78,8 @@ def get_entries(filters):
 		"GL Entry",
 		filters=conditions,
 		fields=[
-			"posting_date", "transaction_date", "account", "cost_center",
-			"voucher_type", "voucher_no", "against_voucher", "remarks",
+			"posting_date", "account", "cost_center",
+			"voucher_type", "voucher_no", "remarks",
 			"debit", "credit",
 			"account_currency", "debit_in_account_currency", "credit_in_account_currency",
 			"transaction_currency", "transaction_exchange_rate",
@@ -109,13 +113,11 @@ def as_line(row, company_currency, second, rates):
 	amount = flt(row.debit) - flt(row.credit)
 	line = {
 		"posting_date": row.posting_date,
-		"document_date": row.transaction_date,
 		"voucher_type": row.voucher_type,
 		"voucher_no": row.voucher_no,
 		"posting_key": DEBIT_KEY if flt(row.debit) else CREDIT_KEY,
 		"account": row.account,
 		"cost_center": row.cost_center,
-		"assignment": row.against_voucher,
 		"amount": amount,
 		"local_currency": company_currency,
 		"currency_2": second,
@@ -202,7 +204,6 @@ def total_line(data, company_currency, second):
 def get_columns(company_currency, second):
 	return [
 		{"fieldname": "posting_date", "label": _("Posting Date"), "fieldtype": "Date", "width": 110},
-		{"fieldname": "document_date", "label": _("Document Date"), "fieldtype": "Date", "width": 110},
 		{"fieldname": "voucher_type", "label": _("Document Type"), "fieldtype": "Link",
 		 "options": "DocType", "width": 150},
 		{"fieldname": "voucher_no", "label": _("Document Number"), "fieldtype": "Dynamic Link",
@@ -212,17 +213,16 @@ def get_columns(company_currency, second):
 		 "options": "Account", "width": 220},
 		{"fieldname": "cost_center", "label": _("Cost Center"), "fieldtype": "Link",
 		 "options": "Cost Center", "width": 150},
-		{"fieldname": "assignment", "label": _("Assignment"), "fieldtype": "Data", "width": 150},
-		{"fieldname": "amount_2", "label": _("Amount in Loc. Curr. 2"), "fieldtype": "Currency",
+		{"fieldname": "amount_2", "label": _("Amt in Loc. Curr. 2"), "fieldtype": "Currency",
 		 "options": "currency_2", "width": 150},
 		{"fieldname": "currency_2", "label": _("Local Currency 2"), "fieldtype": "Link",
 		 "options": "Currency", "width": 110},
-		{"fieldname": "amount", "label": _("Amount in Local Currency"), "fieldtype": "Currency",
+		{"fieldname": "amount", "label": _("Amt in Local Currency"), "fieldtype": "Currency",
 		 "options": "local_currency", "width": 170},
 		{"fieldname": "local_currency", "label": _("Local Currency"), "fieldtype": "Link",
 		 "options": "Currency", "width": 110},
 		{"fieldname": "exchange_rate", "label": _("Exchange Rate"), "fieldtype": "Float",
-		 "precision": 6, "width": 120},
+		 "precision": 3, "width": 120},
 		# Which Currency Exchange row the valuation came from. On GDL's data
 		# this is routinely months away from the posting date, and the column
 		# is what stops that passing unnoticed.
