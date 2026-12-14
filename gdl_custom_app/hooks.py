@@ -118,7 +118,7 @@ doctype_js = {
 # version of it re-imports the record and drops anything we added. Re-asserting
 # the link after every migrate is what keeps the Ledger Report in the Accounts
 # Reports menu; it is a no-op once the link is there.
-after_migrate = ["gdl_custom_app.utils.accounting_menu.add_ledger_report_link"]
+after_migrate = ["gdl_custom_app.utils.accounting_menu.add_report_links"]
 
 # Uninstallation
 # ------------

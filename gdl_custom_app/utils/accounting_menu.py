@@ -1,7 +1,7 @@
-"""Put the Ledger Report in the Accounts module's Reports menu.
+"""Put this app's accounting reports in the Accounts module's Reports menu.
 
 GDL, 13 Dec 2026: "in the server i need ledger report under account module
-report menu". The report's code lives in gdl_custom_app, so its module has to
+report menu". The reports' code lives in gdl_custom_app, so its module has to
 stay Gdl Custom App - frappe finds a script report by walking the module's
 folder, and renaming the module would simply lose the file. What decides
 where a report appears in the desk is the menu record, not the module.
@@ -14,8 +14,13 @@ people look for it:
 
 They are separate doctypes with separate rows, which is easy to miss: adding
 the workspace link alone puts the report on the page while the sidebar menu
-still has no sign of it. Both go in directly after General Ledger, the report
-people reach for first and the one this reads beside.
+still has no sign of it. Each report goes in directly after the standard
+report it reads beside, so it is found where someone would look for it.
+
+A menu label is free text, which the report's own name is not: frappe turns
+a report name into a python module path, so brackets there would stop the
+file loading. "Trial Balance (Cost Center Wise)", as GDL wrote it, is
+therefore the label on a report named without them.
 
 Run from after_migrate rather than a patch. Both records belong to ERPNext,
 and a migrate carrying a new version of either file re-imports it whole,
@@ -31,37 +36,51 @@ WORKSPACE = "Accounting"
 CARD = "Financial Statements"
 SIDEBAR = "Accounts"
 GROUP = "Reports"
-AFTER = "General Ledger"
-REPORT = "Ledger Report"
+
+REPORTS = (
+	frappe._dict(
+		name="Ledger Report",
+		label="Ledger Report",
+		ref_doctype="GL Entry",
+		after="General Ledger",
+	),
+	frappe._dict(
+		name="Trial Balance Cost Center Wise",
+		label="Trial Balance (Cost Center Wise)",
+		ref_doctype="GL Entry",
+		after="Trial Balance",
+	),
+)
 
 
-def add_ledger_report_link():
-	if not frappe.db.exists("Report", REPORT):
-		return
-	_into_the_workspace_card()
-	_into_the_sidebar()
+def add_report_links():
+	for report in REPORTS:
+		if not frappe.db.exists("Report", report.name):
+			continue
+		_into_the_workspace_card(report)
+		_into_the_sidebar(report)
 	frappe.clear_cache()
 
 
-def _into_the_workspace_card():
+def _into_the_workspace_card(report):
 	if not frappe.db.exists("Workspace", WORKSPACE):
 		return
 
 	workspace = frappe.get_doc("Workspace", WORKSPACE)
-	if _already_there(workspace.links):
+	if _already_there(workspace.links, report):
 		return
 
-	card, position = _slot(workspace.links, "Card Break", CARD)
+	card, position = _slot(workspace.links, "Card Break", CARD, report.after)
 	if card is None:
 		return
 
 	_put(workspace, "links", position, {
 		"type": "Link",
-		"label": REPORT,
+		"label": report.label,
 		"link_type": "Report",
-		"link_to": REPORT,
+		"link_to": report.name,
 		"is_query_report": 1,
-		"report_ref_doctype": "GL Entry",
+		"report_ref_doctype": report.ref_doctype,
 		"onboard": 0,
 		"hidden": 0,
 	})
@@ -71,12 +90,12 @@ def _into_the_workspace_card():
 	workspace.save(ignore_permissions=True)
 
 
-def _into_the_sidebar():
+def _into_the_sidebar(report):
 	if not frappe.db.exists("Sidebar", SIDEBAR):
 		return
 
 	sidebar = frappe.get_doc("Sidebar", SIDEBAR)
-	if _already_there(sidebar.items):
+	if _already_there(sidebar.items, report):
 		return
 	if not _may_write(sidebar):
 		# Called outside a migrate on a site that is not in developer mode.
@@ -85,7 +104,7 @@ def _into_the_sidebar():
 		# take a migrate down over a menu entry.
 		return
 
-	group, position = _slot(sidebar.items, "Section Break", GROUP)
+	group, position = _slot(sidebar.items, "Section Break", GROUP, report.after)
 	if group is None:
 		return
 
@@ -93,9 +112,9 @@ def _into_the_sidebar():
 	# sits outside the Reports menu as a heading of its own
 	_put(sidebar, "items", position, {
 		"type": "Link",
-		"label": REPORT,
+		"label": report.label,
 		"link_type": "Report",
-		"link_to": REPORT,
+		"link_to": report.name,
 		"collapsible": 1,
 		"child": 1,
 		"hidden": 0,
@@ -120,12 +139,12 @@ def _may_write(sidebar):
 	return any(frappe.flags.get(flag) for flag in SYSTEM_WRITE_FLAGS)
 
 
-def _already_there(rows):
-	return any(row.link_to == REPORT and row.type == "Link" for row in rows)
+def _already_there(rows, report):
+	return any(row.link_to == report.name and row.type == "Link" for row in rows)
 
 
-def _slot(rows, break_type, label):
-	"""The group row, and the index to insert at: just after AFTER, or at the
+def _slot(rows, break_type, label, after):
+	"""The group row, and the index to insert at: just after `after`, or at the
 	end of the group when that report is not in it."""
 	group = None
 	position = None
@@ -139,7 +158,7 @@ def _slot(rows, break_type, label):
 			continue
 		if group is not None:
 			position = i + 1
-			if row.link_to == AFTER:
+			if row.link_to == after:
 				break
 	return group, position
 
