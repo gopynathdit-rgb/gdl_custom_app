@@ -1,23 +1,27 @@
 # Copyright (c) 2026, GDL and contributors
-"""The Ledger Report's place in the Accounts Reports menu.
+"""This app's reports and their place in the Accounts Reports menu.
 
 GDL, 13 Dec 2026: "in the server i need ledger report under account module
-report menu". The report's module stays Gdl Custom App, because that is where
-its code is; the workspace link is what puts it in front of Accounts.
+report menu". A report's module stays Gdl Custom App, because that is where
+its code is; the menu records are what put it in front of Accounts.
+
+Every test here runs over each report in REPORTS, so a report added to that
+tuple is held to the same promises without a line being written for it.
 """
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
 from gdl_custom_app.utils.accounting_menu import (
-	AFTER,
 	CARD,
 	GROUP,
-	REPORT,
+	REPORTS,
 	SIDEBAR,
 	WORKSPACE,
-	add_ledger_report_link,
+	add_report_links,
 )
+
+OURS = [report.name for report in REPORTS]
 
 
 def financial_statements():
@@ -36,76 +40,6 @@ def financial_statements():
 	return labels, count
 
 
-class TestTheAccountsReportsMenu(IntegrationTestCase):
-	def setUp(self):
-		"""Start from a workspace that has never had the link.
-
-		The card break counts its own children, so taking the row out without
-		taking one off the count leaves a baseline that is already wrong -
-		and every assertion about the count then measures that instead.
-		"""
-		frappe.set_user("Administrator")
-		workspace = frappe.get_doc("Workspace", WORKSPACE)
-		card = next(
-			(r for r in workspace.links if r.type == "Card Break" and r.label == CARD), None
-		)
-		for row in list(workspace.links):
-			if row.link_to == REPORT:
-				workspace.links.remove(row)
-				if card:
-					card.link_count = (card.link_count or 1) - 1
-		workspace.save(ignore_permissions=True)
-
-	def tearDown(self):
-		frappe.db.rollback()
-		frappe.clear_cache()
-
-	def test_it_lands_in_the_financial_statements_card(self):
-		add_ledger_report_link()
-		labels, _count = financial_statements()
-		self.assertIn(REPORT, labels)
-
-	def test_it_sits_next_to_the_general_ledger(self):
-		"""The report people reach for first, and the one this reads beside."""
-		add_ledger_report_link()
-		labels, _count = financial_statements()
-		self.assertEqual(labels[labels.index(AFTER) + 1], REPORT)
-
-	def test_the_card_counts_the_new_link(self):
-		"""The menu is built from link_count. Leave it behind and the last
-		report of the card silently drops off the list."""
-		before_labels, before_count = financial_statements()
-		add_ledger_report_link()
-		after_labels, after_count = financial_statements()
-
-		self.assertEqual(after_count, before_count + 1)
-		self.assertEqual(len(after_labels), len(before_labels) + 1)
-
-	def test_running_it_again_adds_nothing(self):
-		"""It runs after every migrate, so it has to be a no-op once done."""
-		add_ledger_report_link()
-		add_ledger_report_link()
-		add_ledger_report_link()
-
-		labels, count = financial_statements()
-		self.assertEqual(labels.count(REPORT), 1)
-		self.assertEqual(count, len(labels))
-
-	def test_the_other_reports_keep_their_order(self):
-		before, _ = financial_statements()
-		add_ledger_report_link()
-		after, _ = financial_statements()
-		self.assertEqual([x for x in after if x != REPORT], before)
-
-	def test_it_is_marked_as_a_query_report(self):
-		"""Without this the link opens a list view of a doctype that is not
-		there, instead of running the report."""
-		add_ledger_report_link()
-		row = next(r for r in frappe.get_doc("Workspace", WORKSPACE).links if r.link_to == REPORT)
-		self.assertEqual(row.link_type, "Report")
-		self.assertTrue(row.is_query_report)
-
-
 def reports_group():
 	"""The labels in the sidebar's Reports group, in order."""
 	sidebar = frappe.get_doc("Sidebar", SIDEBAR)
@@ -118,6 +52,94 @@ def reports_group():
 		elif inside:
 			labels.append(item.link_to)
 	return labels
+
+
+class TestTheAccountsReportsMenu(IntegrationTestCase):
+	def setUp(self):
+		"""Start from a workspace that has never had the links.
+
+		The card break counts its own children, so taking a row out without
+		taking one off the count leaves a baseline that is already wrong -
+		and every assertion about the count then measures that instead.
+		"""
+		frappe.set_user("Administrator")
+		workspace = frappe.get_doc("Workspace", WORKSPACE)
+		card = next(
+			(r for r in workspace.links if r.type == "Card Break" and r.label == CARD), None
+		)
+		for row in list(workspace.links):
+			if row.link_to in OURS:
+				workspace.links.remove(row)
+				if card:
+					card.link_count = (card.link_count or 1) - 1
+		workspace.save(ignore_permissions=True)
+
+	def tearDown(self):
+		frappe.db.rollback()
+		frappe.clear_cache()
+
+	def test_they_land_in_the_financial_statements_card(self):
+		add_report_links()
+		labels, _count = financial_statements()
+		for report in REPORTS:
+			with self.subTest(report=report.name):
+				self.assertIn(report.name, labels)
+
+	def test_each_sits_next_to_the_report_it_reads_beside(self):
+		add_report_links()
+		labels, _count = financial_statements()
+		for report in REPORTS:
+			with self.subTest(report=report.name):
+				self.assertEqual(labels[labels.index(report.after) + 1], report.name)
+
+	def test_the_card_counts_the_new_links(self):
+		"""The menu is built from link_count. Leave it behind and the last
+		report of the card silently drops off the list."""
+		before_labels, before_count = financial_statements()
+		add_report_links()
+		after_labels, after_count = financial_statements()
+
+		self.assertEqual(after_count, before_count + len(REPORTS))
+		self.assertEqual(len(after_labels), len(before_labels) + len(REPORTS))
+
+	def test_running_it_again_adds_nothing(self):
+		"""It runs after every migrate, so it has to be a no-op once done."""
+		add_report_links()
+		add_report_links()
+		add_report_links()
+
+		labels, count = financial_statements()
+		for report in REPORTS:
+			with self.subTest(report=report.name):
+				self.assertEqual(labels.count(report.name), 1)
+		self.assertEqual(count, len(labels))
+
+	def test_the_other_reports_keep_their_order(self):
+		before, _ = financial_statements()
+		add_report_links()
+		after, _ = financial_statements()
+		self.assertEqual([x for x in after if x not in OURS], before)
+
+	def test_they_are_marked_as_query_reports(self):
+		"""Without this a link opens a list view of a doctype that is not
+		there, instead of running the report."""
+		add_report_links()
+		links = frappe.get_doc("Workspace", WORKSPACE).links
+		for report in REPORTS:
+			with self.subTest(report=report.name):
+				row = next(r for r in links if r.link_to == report.name)
+				self.assertEqual(row.link_type, "Report")
+				self.assertTrue(row.is_query_report)
+
+	def test_a_label_may_read_differently_from_the_report_name(self):
+		"""A report name becomes a python module path, so it cannot carry
+		brackets. The menu label can, and GDL asked for them."""
+		add_report_links()
+		links = frappe.get_doc("Workspace", WORKSPACE).links
+		for report in REPORTS:
+			with self.subTest(report=report.name):
+				row = next(r for r in links if r.link_to == report.name)
+				self.assertEqual(row.label, report.label)
 
 
 class TestTheSidebarMenu(IntegrationTestCase):
@@ -142,7 +164,7 @@ class TestTheSidebarMenu(IntegrationTestCase):
 		frappe.flags.in_migrate = True
 		sidebar = frappe.get_doc("Sidebar", SIDEBAR)
 		for row in list(sidebar.items):
-			if row.link_to == REPORT:
+			if row.link_to in OURS:
 				sidebar.items.remove(row)
 		sidebar.save(ignore_permissions=True)
 
@@ -151,36 +173,47 @@ class TestTheSidebarMenu(IntegrationTestCase):
 		frappe.db.rollback()
 		frappe.clear_cache()
 
-	def test_it_lands_in_the_sidebar_reports_group(self):
-		add_ledger_report_link()
-		self.assertIn(REPORT, reports_group())
-
-	def test_it_sits_next_to_the_general_ledger_there_too(self):
-		add_ledger_report_link()
+	def test_they_land_in_the_sidebar_reports_group(self):
+		add_report_links()
 		labels = reports_group()
-		self.assertEqual(labels[labels.index(AFTER) + 1], REPORT)
+		for report in REPORTS:
+			with self.subTest(report=report.name):
+				self.assertIn(report.name, labels)
 
-	def test_it_is_indented_under_the_group(self):
-		"""Without `child` the row renders as a heading of its own rather
+	def test_each_sits_next_to_its_neighbour_there_too(self):
+		add_report_links()
+		labels = reports_group()
+		for report in REPORTS:
+			with self.subTest(report=report.name):
+				self.assertEqual(labels[labels.index(report.after) + 1], report.name)
+
+	def test_they_are_indented_under_the_group(self):
+		"""Without `child` a row renders as a heading of its own rather
 		than an entry inside the Reports menu."""
-		add_ledger_report_link()
-		row = next(r for r in frappe.get_doc("Sidebar", SIDEBAR).items if r.link_to == REPORT)
-		self.assertTrue(row.child)
-		self.assertEqual(row.link_type, "Report")
+		add_report_links()
+		items = frappe.get_doc("Sidebar", SIDEBAR).items
+		for report in REPORTS:
+			with self.subTest(report=report.name):
+				row = next(r for r in items if r.link_to == report.name)
+				self.assertTrue(row.child)
+				self.assertEqual(row.link_type, "Report")
 
 	def test_running_it_again_adds_nothing(self):
-		add_ledger_report_link()
-		add_ledger_report_link()
-		self.assertEqual(reports_group().count(REPORT), 1)
+		add_report_links()
+		add_report_links()
+		labels = reports_group()
+		for report in REPORTS:
+			with self.subTest(report=report.name):
+				self.assertEqual(labels.count(report.name), 1)
 
 	def test_the_other_reports_keep_their_order(self):
 		before = reports_group()
-		add_ledger_report_link()
-		self.assertEqual([x for x in reports_group() if x != REPORT], before)
+		add_report_links()
+		self.assertEqual([x for x in reports_group() if x not in OURS], before)
 
 
 class TestItDoesNotTakeTheMigrateDownWithIt(IntegrationTestCase):
-	"""The page link must land even when the sidebar will not accept one.
+	"""The page links must land even when the sidebar will not accept one.
 
 	A standard sidebar refuses edits outside a migrate. If that refusal came
 	back as an exception the whole after_migrate hook would fail, and a menu
@@ -194,7 +227,7 @@ class TestItDoesNotTakeTheMigrateDownWithIt(IntegrationTestCase):
 		for doctype, table in (("Workspace", "links"), ("Sidebar", "items")):
 			name = WORKSPACE if doctype == "Workspace" else SIDEBAR
 			doc = frappe.get_doc(doctype, name)
-			rows = [r for r in doc.get(table) if r.link_to == REPORT]
+			rows = [r for r in doc.get(table) if r.link_to in OURS]
 			if not rows:
 				continue
 			frappe.flags.in_migrate = True
@@ -208,11 +241,16 @@ class TestItDoesNotTakeTheMigrateDownWithIt(IntegrationTestCase):
 		frappe.db.rollback()
 		frappe.clear_cache()
 
-	def test_the_page_link_still_lands(self):
-		add_ledger_report_link()
+	def test_the_page_links_still_land(self):
+		add_report_links()
 		labels, _count = financial_statements()
-		self.assertIn(REPORT, labels, "the refusal upstairs cost us the page link")
+		for report in REPORTS:
+			with self.subTest(report=report.name):
+				self.assertIn(report.name, labels, "the refusal upstairs cost us the page link")
 
 	def test_the_sidebar_is_left_alone_rather_than_forced(self):
-		add_ledger_report_link()
-		self.assertNotIn(REPORT, reports_group())
+		add_report_links()
+		labels = reports_group()
+		for report in REPORTS:
+			with self.subTest(report=report.name):
+				self.assertNotIn(report.name, labels)
