@@ -5,6 +5,11 @@ One row per GL account. The Total column is the account's net movement for the
 period; the cost centre columns split that same total across the cost centres
 the entries were posted to. Entries posted without a cost centre land in their
 own column, so the cost centre columns always add back up to the total.
+
+The shape follows the spreadsheet GDL sent: the account's code rather than its
+full name, its description beside it, and a cell left empty where a cost centre
+has nothing in it, so the figures that are there stand out among the eight or
+so columns that usually are not.
 """
 
 import frappe
@@ -73,24 +78,38 @@ def cost_center_and_children(cost_center):
 def centers_in_play(entries):
 	"""The cost centres this period actually used, in account-code order, blanks last."""
 	names = sorted({entry.cost_center for entry in entries if entry.cost_center})
-	labels = (
-		dict(
-			frappe.get_all(
+	coded = (
+		{
+			row.name: row
+			for row in frappe.get_all(
 				"Cost Center",
 				filters={"name": ["in", names]},
-				fields=["name", "cost_center_name"],
-				as_list=True,
+				fields=["name", "cost_center_number", "cost_center_name"],
 			)
-		)
+		}
 		if names
 		else {}
 	)
 	centers = [
-		frappe._dict(key=key_for(name), name=name, label=labels.get(name) or name) for name in names
+		frappe._dict(key=key_for(name), name=name, label=center_label(coded.get(name), name))
+		for name in names
 	]
 	if any(not entry.cost_center for entry in entries):
 		centers.append(frappe._dict(key=NO_COST_CENTER, name=None, label=_("No Cost Center")))
 	return centers
+
+
+def center_label(cost_center, fallback):
+	"""The heading GDL's spreadsheet uses: the cost centre's code in brackets.
+
+	A cost centre without a code is headed by its name instead - a blank
+	bracket would say less than the name it stands for."""
+	if not cost_center:
+		return fallback
+	code = cost_center.cost_center_number or cost_center.cost_center_name
+	if not code:
+		return fallback
+	return _("Cost Center ({0})").format(code)
 
 
 def key_for(cost_center):
@@ -105,15 +124,30 @@ def build_rows(entries, centers, currency):
 		row[key_for(entry.cost_center)] = flt(row[key_for(entry.cost_center)] + amount)
 		row["total"] = flt(row["total"] + amount)
 
-	named = account_names(rows)
+	described = account_details(rows)
 	data = []
 	for account in sorted(rows):
 		row = rows[account]
 		if not carries_anything(row, centers):
 			continue
-		row["account_name"] = named.get(account, "")
+		detail = described.get(account) or frappe._dict()
+		row["account"] = detail.get("account_number") or account
+		row["account_name"] = detail.get("account_name") or ""
+		empty_the_untouched_cells(row, centers)
 		data.append(row)
 	return data
+
+
+def empty_the_untouched_cells(row, centers):
+	"""A cost centre with nothing in it is left blank rather than set to nil.
+
+	Most accounts touch one or two of the cost centres, so a grid of zeroes
+	would bury the few figures that are actually there. The Total is always
+	printed, nil included: an account that nets off across cost centres is
+	saying something, and GDL's sheet prints that 0.00 too."""
+	for center in centers:
+		if not flt(row[center.key]):
+			row[center.key] = None
 
 
 def blank_row(account, centers, currency):
@@ -129,14 +163,21 @@ def carries_anything(row, centers):
 	return bool(flt(row["total"]) or any(flt(row[center.key]) for center in centers))
 
 
-def account_names(rows):
+def account_details(rows):
+	"""The code and description behind each account's full name.
+
+	An account that was never given a number keeps its full name in the code
+	column; the column is what the account is known by, and a blank is not."""
 	if not rows:
 		return {}
-	return dict(
-		frappe.get_all(
-			"Account", filters={"name": ["in", list(rows)]}, fields=["name", "account_name"], as_list=True
+	return {
+		row.name: row
+		for row in frappe.get_all(
+			"Account",
+			filters={"name": ["in", list(rows)]},
+			fields=["name", "account_number", "account_name"],
 		)
-	)
+	}
 
 
 def get_columns(centers):
@@ -144,15 +185,14 @@ def get_columns(centers):
 		{
 			"fieldname": "account",
 			"label": _("GL Account"),
-			"fieldtype": "Link",
-			"options": "Account",
-			"width": 260,
+			"fieldtype": "Data",
+			"width": 140,
 		},
 		{
 			"fieldname": "account_name",
 			"label": _("GL Account Description"),
 			"fieldtype": "Data",
-			"width": 240,
+			"width": 280,
 		},
 		{
 			"fieldname": "total",
@@ -169,7 +209,7 @@ def get_columns(centers):
 				"label": center.label,
 				"fieldtype": "Currency",
 				"options": "currency",
-				"width": 140,
+				"width": 160,
 			}
 		)
 	return columns

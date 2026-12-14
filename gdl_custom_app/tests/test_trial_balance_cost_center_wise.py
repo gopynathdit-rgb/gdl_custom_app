@@ -15,6 +15,7 @@ from frappe.utils import flt
 from gdl_custom_app.gdl_custom_app.report.trial_balance_cost_center_wise.trial_balance_cost_center_wise import (
 	NO_COST_CENTER,
 	build_rows,
+	center_label,
 	carries_anything,
 	centers_in_play,
 	execute,
@@ -118,6 +119,46 @@ class TestHowTheSplitIsMade(IntegrationTestCase):
 		self.assertEqual([row["account"] for row in rows], ["1101", "4001", "5002"])
 
 
+class TestHowTheGridReads(IntegrationTestCase):
+	"""GDL's spreadsheet leaves a cell empty where a cost centre has nothing.
+
+	Most accounts touch one or two of the eight columns, so printing nil in
+	the rest would bury the figures that are actually there."""
+
+	def test_a_cost_centre_with_nothing_in_it_is_left_empty(self):
+		_, rows = report([
+			an_entry("4001", HO, debit=100),
+			an_entry("4001", DOC, debit=0),
+		])
+
+		self.assertIsNone(rows[0][key_for(DOC)])
+
+	def test_a_cost_centre_that_was_used_still_prints(self):
+		_, rows = report([an_entry("4001", HO, debit=100)])
+
+		self.assertEqual(flt(rows[0][key_for(HO)]), 100)
+
+	def test_the_total_is_printed_even_when_it_is_nil(self):
+		"""The clearing account's 0.00 is the point of that row, not an absence."""
+		_, rows = report([
+			an_entry("6999999", HO, debit=2_160),
+			an_entry("6999999", DOC, credit=2_160),
+		])
+
+		self.assertEqual(rows[0]["total"], 0.0)
+		self.assertIsNotNone(rows[0]["total"])
+
+	def test_the_heading_carries_the_cost_centre_code(self):
+		coded = frappe._dict(cost_center_number="PAMD", cost_center_name="Pamd Site")
+
+		self.assertEqual(center_label(coded, "fallback"), "Cost Center (PAMD)")
+
+	def test_a_cost_centre_without_a_code_is_headed_by_its_name(self):
+		uncoded = frappe._dict(cost_center_number=None, cost_center_name="Head Office")
+
+		self.assertEqual(center_label(uncoded, "fallback"), "Cost Center (Head Office)")
+
+
 class TestTheColumns(IntegrationTestCase):
 	def test_the_total_stands_before_the_cost_centres(self):
 		centers, _ = report([an_entry("4001", HO, debit=1)])
@@ -147,6 +188,16 @@ class TestTheColumns(IntegrationTestCase):
 		])
 
 		self.assertEqual(centers[-1].key, NO_COST_CENTER)
+
+	def test_the_account_is_shown_by_its_code(self):
+		"""GDL's sheet reads 1101904, not the whole docname."""
+		account = frappe.db.get_value("Account", {"account_number": ["!=", ""]},
+		                              ["name", "account_number"], as_dict=True)
+		if not account:
+			self.skipTest("no numbered accounts on this site")
+		_, rows = report([an_entry(account.name, HO, debit=100)])
+
+		self.assertEqual(rows[0]["account"], account.account_number)
 
 	def test_every_amount_column_is_a_currency(self):
 		centers, _ = report([an_entry("4001", HO, debit=1)])
