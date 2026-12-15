@@ -100,16 +100,18 @@ def centers_in_play(entries):
 
 
 def center_label(cost_center, fallback):
-	"""The heading GDL's spreadsheet uses: the cost centre's code in brackets.
+	"""Head each column with the cost centre's own name.
 
-	A cost centre without a code is headed by its name instead - a blank
-	bracket would say less than the name it stands for."""
+	GDL, 15 Dec 2026: "Can u give the actual cost Center name. Instead of
+	Cost Center (BGD) like this." The spreadsheet headed its columns with
+	codes because that is what it was exported from; here the name is to
+	hand, and it is what people reading the report know the place by.
+
+	The docname is the fallback, never a blank: a column nobody can name is
+	a column nobody can use."""
 	if not cost_center:
 		return fallback
-	code = cost_center.cost_center_number or cost_center.cost_center_name
-	if not code:
-		return fallback
-	return _("Cost Center ({0})").format(code)
+	return cost_center.cost_center_name or fallback
 
 
 def key_for(cost_center):

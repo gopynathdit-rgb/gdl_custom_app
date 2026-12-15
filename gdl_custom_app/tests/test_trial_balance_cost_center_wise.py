@@ -148,15 +148,17 @@ class TestHowTheGridReads(IntegrationTestCase):
 		self.assertEqual(rows[0]["total"], 0.0)
 		self.assertIsNotNone(rows[0]["total"])
 
-	def test_the_heading_carries_the_cost_centre_code(self):
-		coded = frappe._dict(cost_center_number="PAMD", cost_center_name="Pamd Site")
+	def test_the_heading_is_the_cost_centre_name(self):
+		"""Not the code it is filed under, and not the whole docname."""
+		center = frappe._dict(cost_center_number="BDG", cost_center_name="Bitdeer Gedu")
 
-		self.assertEqual(center_label(coded, "fallback"), "Cost Center (PAMD)")
+		self.assertEqual(center_label(center, "BDG - Bitdeer Gedu - GDL"), "Bitdeer Gedu")
 
-	def test_a_cost_centre_without_a_code_is_headed_by_its_name(self):
-		uncoded = frappe._dict(cost_center_number=None, cost_center_name="Head Office")
+	def test_a_cost_centre_with_no_name_falls_back_to_its_docname(self):
+		"""A column nobody can name is a column nobody can use."""
+		nameless = frappe._dict(cost_center_number="BDG", cost_center_name=None)
 
-		self.assertEqual(center_label(uncoded, "fallback"), "Cost Center (Head Office)")
+		self.assertEqual(center_label(nameless, "BDG - Bitdeer Gedu - GDL"), "BDG - Bitdeer Gedu - GDL")
 
 
 class TestTheColumns(IntegrationTestCase):
